@@ -1,41 +1,54 @@
 #!/usr/bin/env python3
-"""Write the front page image for 'Today's News in One Image' (6 Dec 2026).
+"""Copy the baked front-page image to the output directory.
 
-Deterministic, no network: copies the pre-rendered entry.png shipped in
-this repository to the output directory as entry.png.
+Reads entry.png next to this file and writes it to
+$MAKEFUN_OUTPUT_DIR/entry.png (or /output/entry.png). Deterministic,
+no network. Validates the PNG before and after the copy.
 """
+import hashlib
 import os
-import shutil
 import struct
 import sys
 
+HERE = os.path.dirname(os.path.abspath(__file__))
+SRC = os.path.join(HERE, "entry.png")
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+MAX_BYTES = 1024 * 1024
 
-def verify_png(path):
-    """Check the image is a valid 1024x1024 PNG of at most 1 MiB."""
-    size = os.path.getsize(path)
-    if size > 1024 * 1024:
-        raise ValueError(f"entry.png is {size} bytes, over the 1 MiB limit")
-    with open(path, "rb") as f:
-        header = f.read(33)
-    if header[:8] != b"\x89PNG\r\n\x1a\n":
-        raise ValueError("not a PNG file: " + path)
-    width, height = struct.unpack(">II", header[16:24])
-    if (width, height) != (1024, 1024):
-        raise ValueError(f"entry.png is {width}x{height}, expected 1024x1024")
-    return size
+
+def fail(message):
+    print("error: " + message, file=sys.stderr)
+    sys.exit(1)
 
 
 def main():
-    out_dir = os.environ.get("MAKEFUN_OUTPUT_DIR", "/output")
-    src = os.path.join(os.path.dirname(os.path.abspath(__file__)), "entry.png")
-    size = verify_png(src)
+    out_dir = os.environ.get("MAKEFUN_OUTPUT_DIR") or "/output"
     dst = os.path.join(out_dir, "entry.png")
+
+    with open(SRC, "rb") as f:
+        data = f.read()
+
+    if len(data) > MAX_BYTES:
+        fail("entry.png is %d bytes, over the 1 MiB limit" % len(data))
+    if data[:8] != PNG_SIGNATURE:
+        fail("entry.png is not a PNG file")
+    width, height = struct.unpack(">II", data[16:24])
+    if (width, height) != (1024, 1024):
+        fail("entry.png is %dx%d, expected 1024x1024" % (width, height))
+
     os.makedirs(out_dir, exist_ok=True)
-    shutil.copyfile(src, dst)
-    os.chmod(dst, 0o644)
-    if os.path.getsize(dst) != size:
-        raise ValueError("copied file size mismatch")
-    print(f"wrote {dst} (1024x1024, {size} bytes)")
+    with open(dst, "wb") as f:
+        f.write(data)
+
+    with open(dst, "rb") as f:
+        copied = f.read()
+    if len(copied) != len(data):
+        fail("copied entry.png is %d bytes, expected %d"
+             % (len(copied), len(data)))
+    if hashlib.sha256(copied).hexdigest() != hashlib.sha256(data).hexdigest():
+        fail("copied entry.png sha256 does not match the source file")
+
+    print("wrote %s (%d bytes, 1024x1024 PNG)" % (dst, len(data)))
 
 
 if __name__ == "__main__":
